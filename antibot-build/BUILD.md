@@ -11,6 +11,8 @@ Incoming upload requests pass through a gate before slskd accepts them:
 - **Per-file cap / Tope por archivo:** a user who already downloaded the same file successfully N times (default 2) is rejected with `Already downloaded this file N times`. Failed transfers don't count.
 - **Human verification / Verificación humana:** unverified users are rejected with `Verification required: check private messages` and receive a private message with a word. Answering with that word verifies them permanently; then they retry the download.
 
+- **Stuck uploads / Subidas atascadas:** upstream slskd leaves an upload queued forever when the same file is requested again while its previous upload is still finishing (a quick retry after a dropped connection); later requests are then turned away as already queued. Here the new upload waits up to 30 s for the previous one and is failed otherwise, so the client can retry.
+
 Everything else is upstream slskd. The full change is `antibot.patch` (against the upstream tag of the same version).
 
 ## Configuration (`slskd.yml`)
@@ -46,10 +48,10 @@ A manually verified user is still subject to the per-file cap; to skip both chec
 ## Build / Compilar
 
 ```sh
-SOURCE_URL=<url of this repository> sh build.sh 0.26.1 1
+SOURCE_URL=<url of this repository> sh build.sh 0.26.2 4
 ```
 
-Downloads the upstream source tag, applies `antibot.patch`, takes the prebuilt web UI from the official image of the same version (adding a "modified version" notice), compiles the backend in a resource-limited container and packages it on top of the official image as `rito/soulseek-antibot:0.26.1-antibot.1`.
+Downloads the upstream source tag, applies `antibot.patch`, takes the prebuilt web UI from the official image of the same version (adding a "modified version" notice), compiles the backend in a resource-limited container and packages it on top of the official image as `rito/soulseek-antibot:0.26.2-antibot.4`.
 
 To update to a new slskd version: `sh build.sh <new version> 1`. If the patch no longer applies, it has to be adjusted by hand.
 

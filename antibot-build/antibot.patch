@@ -489,7 +489,7 @@ index 0000000..868ca9d
 +    }
 +}
 diff --git a/src/slskd/Application.cs b/src/slskd/Application.cs
-index 5128997..c55a8eb 100644
+index e055fcd..52876ba 100644
 --- a/src/slskd/Application.cs
 +++ b/src/slskd/Application.cs
 @@ -5,6 +5,8 @@
@@ -549,7 +549,7 @@ index 5128997..c55a8eb 100644
  
              if (Options.Integrations.Pushbullet.Enabled && !args.Replayed)
 diff --git a/src/slskd/Core/Options.cs b/src/slskd/Core/Options.cs
-index 05eaed5..bd4bf3e 100644
+index d2aba37..3116e1d 100644
 --- a/src/slskd/Core/Options.cs
 +++ b/src/slskd/Core/Options.cs
 @@ -5,6 +5,8 @@
@@ -575,7 +575,7 @@ index 05eaed5..bd4bf3e 100644
          ///     Gets blacklist options.
          /// </summary>
 diff --git a/src/slskd/Program.cs b/src/slskd/Program.cs
-index cfe8bcb..8786cbd 100644
+index cdfbbf3..6c31151 100644
 --- a/src/slskd/Program.cs
 +++ b/src/slskd/Program.cs
 @@ -5,6 +5,8 @@
@@ -598,7 +598,7 @@ index cfe8bcb..8786cbd 100644
  
          /// <summary>
          ///     Gets a value indicating whether the current version is a Canary build.
-@@ -1758,25 +1761,20 @@ namespace slskd
+@@ -1773,25 +1776,20 @@ namespace slskd
  
                  var centeredVersion = new string(' ', paddingLeft) + version + new string(' ', paddingRight);
  
@@ -634,7 +634,7 @@ index cfe8bcb..8786cbd 100644
  │ This program is free software: you can redistribute it and/or modify
  │ it under the terms of the GNU Affero General Public License as published
  │ by the Free Software Foundation, version 3.
-@@ -1786,6 +1784,7 @@ namespace slskd
+@@ -1801,6 +1799,7 @@ namespace slskd
  │ of the AGPLv3.  See the LICENSE file in the root directory of this
  │ project for the complete terms and conditions.
  │
@@ -642,6 +642,48 @@ index cfe8bcb..8786cbd 100644
  │ 🌐 https://slskd.org
  │ 🐱 https://github.com/slskd/slskd
  │
+diff --git a/src/slskd/Transfers/Uploads/UploadService.cs b/src/slskd/Transfers/Uploads/UploadService.cs
+index 35bb946..ea2cdd3 100644
+--- a/src/slskd/Transfers/Uploads/UploadService.cs
++++ b/src/slskd/Transfers/Uploads/UploadService.cs
+@@ -5,6 +5,8 @@
+ //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
+ //   ┍━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ━━━━ ━  ━┉   ┉     ┉
+ //   │ Copyright (c) JP Dillingham.
++//   │ Copyright (c) 2026 Ramonator.
++//   │ Modified: an upload requested again while the previous upload of the same file is still finishing waits for it, instead of staying queued forever.
+ //   │
+ //   │ This program is free software: you can redistribute it and/or modify
+ //   │ it under the terms of the GNU Affero General Public License as published
+@@ -284,8 +286,26 @@ namespace slskd.Transfers.Uploads
+ 
+             if (!Locks.TryAdd(lockName, true))
+             {
+-                Log.Debug("Ignoring concurrent invocation; lock {LockName} already held", lockName);
+-                return null;
++                // a quick retry after a dropped connection can arrive while the previous upload of the same file is still
++                // finishing. returning here left the new record queued forever, and later requests were turned away as
++                // "already queued". wait for the previous upload, and if it doesn't finish, fail the record so the remote
++                // client can request the file again.
++                var deadline = DateTime.UtcNow.AddSeconds(30);
++
++                while (!Locks.TryAdd(lockName, true))
++                {
++                    if (DateTime.UtcNow >= deadline)
++                    {
++                        Log.Warning("Upload of {Filename} to {Username} not started: a previous upload of the same file is still running", transfer.Filename, transfer.Username);
++                        TryFail(transfer.Id, "A previous upload of the same file is still running", TransferStates.Errored);
++                        Queue.TryComplete(transfer);
++                        return null;
++                    }
++
++                    await Task.Delay(250, CancellationToken.None);
++                }
++
++                Log.Information("Upload of {Filename} to {Username} waited for the previous upload of the same file to finish", transfer.Filename, transfer.Username);
+             }
+ 
+             /*
 diff --git a/tests/slskd.Tests.Unit/Antibot/AntibotServiceTests.cs b/tests/slskd.Tests.Unit/Antibot/AntibotServiceTests.cs
 new file mode 100644
 index 0000000..c454aa1

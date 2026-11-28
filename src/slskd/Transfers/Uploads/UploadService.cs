@@ -5,6 +5,8 @@
 //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
 //   ┍━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ━━━━ ━  ━┉   ┉     ┉
 //   │ Copyright (c) JP Dillingham.
+//   │ Copyright (c) 2026 Ramonator.
+//   │ Modified: an upload requested again while the previous upload of the same file is still finishing waits for it, instead of staying queued forever.
 //   │
 //   │ This program is free software: you can redistribute it and/or modify
 //   │ it under the terms of the GNU Affero General Public License as published
@@ -284,8 +286,26 @@ namespace slskd.Transfers.Uploads
 
             if (!Locks.TryAdd(lockName, true))
             {
-                Log.Debug("Ignoring concurrent invocation; lock {LockName} already held", lockName);
-                return null;
+                // a quick retry after a dropped connection can arrive while the previous upload of the same file is still
+                // finishing. returning here left the new record queued forever, and later requests were turned away as
+                // "already queued". wait for the previous upload, and if it doesn't finish, fail the record so the remote
+                // client can request the file again.
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+
+                while (!Locks.TryAdd(lockName, true))
+                {
+                    if (DateTime.UtcNow >= deadline)
+                    {
+                        Log.Warning("Upload of {Filename} to {Username} not started: a previous upload of the same file is still running", transfer.Filename, transfer.Username);
+                        TryFail(transfer.Id, "A previous upload of the same file is still running", TransferStates.Errored);
+                        Queue.TryComplete(transfer);
+                        return null;
+                    }
+
+                    await Task.Delay(250, CancellationToken.None);
+                }
+
+                Log.Information("Upload of {Filename} to {Username} waited for the previous upload of the same file to finish", transfer.Filename, transfer.Username);
             }
 
             /*
